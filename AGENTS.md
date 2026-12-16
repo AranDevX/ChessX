@@ -32,7 +32,7 @@ $env:JAVA_HOME="E:\AI\Android Studio\jbr"
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 ```
 
-- 102 unit tests must pass; `:app:lintDebug` must stay free of code-level warnings
+- 112 unit tests must pass; `:app:lintDebug` must stay free of code-level warnings
   (ignore only `GradleDependency`, `NewerVersionAvailable`, `UnusedResources`, `ObsoleteLintCustomCheck`).
 - APK: `app\build\outputs\apk\debug\app-debug.apk` (~89 MB, dominated by the Stockfish binary).
 - 16 KB check: `zipalign -c -P 16 -v 4 <apk>` must print "Verification successful".

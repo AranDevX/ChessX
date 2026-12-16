@@ -180,6 +180,8 @@ private fun HomeScreen(
                 Text("Try a sample game")
             }
 
+            ChessComPlaceholder()
+
             if (errorMessage != null) {
                 ErrorCard(message = errorMessage)
             } else {
@@ -190,6 +192,58 @@ private fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+/**
+ * A placeholder for importing games from Chess.com.
+ *
+ * It is deliberately inert: nothing is sent anywhere and no network permission
+ * is requested. It shows the planned flow (username → list of recent games →
+ * pick one to review) so the feature can be built without changing the layout
+ * the user will see.
+ */
+@Composable
+private fun ChessComPlaceholder() {
+    var username by rememberSaveable { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Import from Chess.com",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = "Coming soon: type your Chess.com username and ChessX will list " +
+                    "your latest games so you can pick one to review.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Chess.com username") },
+                singleLine = true
+            )
+            Button(onClick = {}, enabled = false) {
+                Text("Show my recent games")
+            }
+            Text(
+                text = "Not available yet. ChessX still works fully offline: nothing you " +
+                    "type here is sent anywhere or saved.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

@@ -52,7 +52,9 @@ data class MoveReview(
     val quality: MoveQuality,
     /** Centipawns the mover gave up compared with the engine's best move. */
     val lossCp: Int,
-    val wasBestMove: Boolean
+    val wasBestMove: Boolean,
+    /** Opening, middlegame or endgame, decided by [GamePhases]. */
+    val phase: GamePhase = GamePhase.MIDDLEGAME
 )
 
 /** The named opening a game reached, plus how much of it was theory. */
@@ -70,9 +72,13 @@ data class PlayerReport(
     val averageLossCp: Int,
     val counts: Map<MoveQuality, Int>,
     /** How many of this player's moves were not graded because they are theory. */
-    val bookMoves: Int = 0
+    val bookMoves: Int = 0,
+    /** Accuracy split by phase; empty phases are omitted. */
+    val phases: List<PhaseAccuracy> = emptyList()
 ) {
     fun count(quality: MoveQuality): Int = counts[quality] ?: 0
+
+    fun phase(phase: GamePhase): PhaseAccuracy? = phases.firstOrNull { it.phase == phase }
 }
 
 /** Everything the review screen needs to show badges and a summary. */
@@ -165,6 +171,9 @@ object GameAnalyzer {
             .toList()
         val bookPlies = book?.bookLength(sanMoves) ?: 0
         val openingEntry = book?.lineFor(sanMoves)
+        // The opening phase runs as long as the game followed theory, so the
+        // phase split uses the same boundary as the Book labels.
+        val openingPlies = GamePhases.openingPlies(bookPlies)
 
         val activeEngine = engine
             ?: Searcher(maxDepth = config.depth, timeLimitMs = config.timePerMoveMs)
@@ -208,11 +217,14 @@ object GameAnalyzer {
             )
             // Opening theory is not judged: the player is following a known
             // line, and an engine at a fixed depth can easily disagree with it.
-            reviews += if (index <= bookPlies) {
+            val graded = if (index <= bookPlies) {
                 review.copy(quality = MoveQuality.BOOK, lossCp = 0)
             } else {
                 review
             }
+            reviews += graded.copy(
+                phase = GamePhases.phaseOf(index, before, openingPlies)
+            )
         }
 
         val realReviews = reviews.filterNotNull()
@@ -277,13 +289,15 @@ object GameAnalyzer {
         // Book moves are shown in the list but never count against accuracy.
         val graded = mine.filter { it.quality != MoveQuality.BOOK }
         val bookMoves = mine.size - graded.size
+        val phases = GamePhases.reportFor(graded, maxLossForStats) { accuracyFrom(it) }
         if (graded.isEmpty()) {
             return PlayerReport(
                 moveCount = mine.size,
                 accuracyPercent = 100,
                 averageLossCp = 0,
                 counts = counts,
-                bookMoves = bookMoves
+                bookMoves = bookMoves,
+                phases = phases
             )
         }
         val averageLoss = graded.sumOf { it.lossCp.coerceAtMost(maxLossForStats) } / graded.size
@@ -292,7 +306,8 @@ object GameAnalyzer {
             accuracyPercent = accuracyFrom(averageLoss),
             averageLossCp = averageLoss,
             counts = counts,
-            bookMoves = bookMoves
+            bookMoves = bookMoves,
+            phases = phases
         )
     }
 }

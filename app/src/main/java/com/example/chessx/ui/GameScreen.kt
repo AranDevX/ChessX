@@ -127,6 +127,9 @@ fun GameScreen(
     // They let the evaluation bar and the best-move arrow update on the fly
     // instead of waiting for the whole game to finish.
     var livePositions by remember(pgn) { mutableStateOf<Map<Int, PositionAnalysis>>(emptyMap()) }
+    // A mistake the player is trying to find a better answer to. The bad move
+    // is taken back and the board waits for a new one.
+    var practice by remember(pgn) { mutableStateOf<Practice?>(null) }
 
     val index = currentIndex.coerceIn(0, steps.lastIndex)
     val position = steps[index].position
@@ -134,6 +137,8 @@ fun GameScreen(
     val isVariation = steps != timeline.steps
     val moveRows = remember(steps) { buildMoveRows(steps) }
     val activeAnalysis = analysis?.takeIf { analysisSteps == steps }
+    // Mistakes and blunders the review card offers to replay.
+    val practiseItems = activeAnalysis?.let { practiceItems(it, steps) }.orEmpty()
     // The bundled opening book is read once per app process.
     val openings = remember(context) { BundledOpenings.get(context) }
 
@@ -253,6 +258,9 @@ fun GameScreen(
     }
 
     fun playMove(move: Move) {
+        val retry = practice
+        val retryPosition = retry != null && index == retry.stepIndex - 1
+        val playedSan = San.toSan(position, move)
         val existingNext = steps.getOrNull(index + 1)
         if (existingNext != null && existingNext.move == move) {
             // The move is exactly the next move of the current line: just follow it.
@@ -260,14 +268,53 @@ fun GameScreen(
         } else {
             // A different move starts a variation; later moves are dropped.
             val nextPosition = position.apply(move)
-            val san = San.toSan(position, move)
-            val step = GameStep(move = move, san = san, position = nextPosition)
+            val step = GameStep(move = move, san = playedSan, position = nextPosition)
             steps = steps.take(index + 1) + step
             currentIndex = index + 1
             // The review described the old line, so it no longer applies.
             clearAnalysis()
         }
+        // Say straight away whether the retry found the engine's move.
+        if (retryPosition && retry != null) {
+            val verdict = when {
+                retry.bestMove != null && retry.bestMove == move ->
+                    "Correct — $playedSan is the engine's best move."
+                retry.bestSan != null ->
+                    "You played $playedSan. The engine preferred ${retry.bestSan}."
+                else -> "You played $playedSan."
+            }
+            practice = retry.copy(result = verdict)
+        }
         clearSelection()
+    }
+
+    /**
+     * Takes the reviewed move at [target] back, so the player can look for a
+     * better one. The rest of the line is dropped (it is a variation now) and
+     * "Back to PGN" restores the original game.
+     */
+    fun startPractice(target: Int) {
+        val result = activeAnalysis ?: return
+        val step = steps.getOrNull(target) ?: return
+        val badMove = step.move ?: return
+        val review = result.reviewAt(target) ?: return
+        if (target !in 1..steps.lastIndex) return
+
+        val before = result.positions.getOrNull(target - 1)
+        practice = Practice(
+            stepIndex = target,
+            playedSan = step.san.orEmpty(),
+            quality = review.quality,
+            bestSan = before?.bestSan,
+            bestMove = before?.bestMove
+        )
+        // Drop the move that is being retried and everything after it.
+        steps = steps.take(target)
+        currentIndex = target - 1
+        // Pre-select the piece that moved, as a gentle hint.
+        selectedSquare = badMove.from
+        selectedMoves = MoveGenerator.legalMovesFrom(steps[currentIndex].position, badMove.from)
+        pendingPromotion = null
     }
 
     fun onSquareClick(square: Int) {
@@ -459,12 +506,38 @@ fun GameScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    // Practice mode: ask for a better move, then report back.
+                    val practiceText = practice?.let { current ->
+                        when {
+                            current.result != null && index == current.stepIndex -> current.result
+                            current.result == null && index == current.stepIndex - 1 ->
+                                "Your turn — can you beat your ${current.quality.title.lowercase()}, " +
+                                    "${current.playedSan}?"
+                            else -> null
+                        }
+                    }
+                    if (practiceText != null) {
+                        Text(
+                            text = practiceText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                val retryable = activeAnalysis?.reviewAt(index)?.let {
+                    it.quality == MoveQuality.MISTAKE || it.quality == MoveQuality.BLUNDER
+                } == true
+                if (retryable && practice?.stepIndex != index) {
+                    TextButton(onClick = { startPractice(index) }) {
+                        Text("Try again")
+                    }
                 }
                 if (isVariation) {
                     TextButton(onClick = {
                         steps = timeline.steps
                         currentIndex = 0
                         clearSelection()
+                        practice = null
                         // The review of a variation does not describe the PGN,
                         // so start a fresh one for the original line.
                         startAnalysis(timeline.steps)
@@ -579,7 +652,9 @@ fun GameScreen(
                                 analysis = result,
                                 whiteName = game.white,
                                 blackName = game.black,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                modifier = Modifier.padding(bottom = 6.dp),
+                                practice = practiseItems,
+                                onPractise = { startPractice(it) }
                             )
                         }
                     }
@@ -626,6 +701,21 @@ private data class MoveListRow(
 
 /** A pawn promotion waiting for the user to choose a piece. */
 private data class PendingPromotion(val moves: List<Move>)
+
+/**
+ * A mistake the player is replaying. [bestSan] and [bestMove] are the engine's
+ * answer in the position before the bad move, kept here because the review is
+ * thrown away as soon as the line changes to a variation.
+ */
+private data class Practice(
+    val stepIndex: Int,
+    val playedSan: String,
+    val quality: MoveQuality,
+    val bestSan: String?,
+    val bestMove: Move?,
+    /** What the player did this time, after the retry has been played. */
+    val result: String? = null
+)
 
 /**
  * Groups the steps (skipping step 0, the starting position) into numbered

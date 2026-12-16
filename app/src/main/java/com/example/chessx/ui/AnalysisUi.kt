@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.chessx.chess.Color as ChessColor
+import com.example.chessx.chess.GameStep
 import com.example.chessx.engine.GameAnalysis
 import com.example.chessx.engine.MoveQuality
 import com.example.chessx.engine.OpeningSummary
@@ -161,7 +165,9 @@ fun AnalysisSummary(
     analysis: GameAnalysis,
     whiteName: String,
     blackName: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    practice: List<PracticeItem> = emptyList(),
+    onPractise: (Int) -> Unit = {}
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -198,6 +204,26 @@ fun AnalysisSummary(
             }
             PlayerReportLine(name = whiteName.ifBlank { "White" }, report = analysis.white)
             PlayerReportLine(name = blackName.ifBlank { "Black" }, report = analysis.black)
+            if (practice.isNotEmpty()) {
+                Text(
+                    text = "Practise these mistakes",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                for (item in practice) {
+                    TextButton(
+                        onClick = { onPractise(item.stepIndex) },
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "${item.label} ${qualityMarker(item.quality)} — try again",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = qualityColor(item.quality)
+                        )
+                    }
+                }
+            }
             Text(
                 text = "★ best · ! good · ?! inaccuracy · ? mistake · ?? blunder · ‼ sacrifice · B book",
                 style = MaterialTheme.typography.bodySmall,
@@ -231,8 +257,62 @@ private fun PlayerReportLine(name: String, report: PlayerReport) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        phaseLine(report)?.let { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
+
+/** "Opening 96% · Middlegame 71% · Endgame 88%", or null when nothing is graded. */
+internal fun phaseLine(report: PlayerReport): String? {
+    if (report.phases.isEmpty()) {
+        return null
+    }
+    return report.phases.joinToString(" · ") { phase ->
+        "${phase.phase.title} ${phase.accuracyPercent}%"
+    }
+}
+
+/** One "retry this move" entry in the review card. */
+data class PracticeItem(
+    val stepIndex: Int,
+    /** "13." or "13..." plus the move, e.g. "13. Rxd7". */
+    val label: String,
+    val quality: MoveQuality
+)
+
+/**
+ * The serious errors in the game — from both players — as entries for
+ * "try again".
+ *
+ * Only mistakes and blunders are offered: an inaccuracy is usually fine to
+ * leave alone, and a long game could otherwise fill the card with buttons.
+ * [limit] keeps the review card short.
+ */
+fun practiceItems(
+    analysis: GameAnalysis,
+    steps: List<GameStep>,
+    limit: Int = 4
+): List<PracticeItem> = analysis.reviews.mapIndexedNotNull { index, review ->
+    if (review == null) {
+        return@mapIndexedNotNull null
+    }
+    if (review.quality != MoveQuality.MISTAKE && review.quality != MoveQuality.BLUNDER) {
+        return@mapIndexedNotNull null
+    }
+    val step = steps.getOrNull(index) ?: return@mapIndexedNotNull null
+    val before = steps.getOrNull(index - 1)?.position ?: return@mapIndexedNotNull null
+    val dots = if (before.sideToMove == ChessColor.BLACK) "..." else "."
+    PracticeItem(
+        stepIndex = index,
+        label = "${before.fullmoveNumber}$dots ${step.san.orEmpty()}",
+        quality = review.quality
+    )
+}.take(limit)
 
 /** "2 blunders, 1 mistake · average loss 64 cp" (or similar). */
 private fun summaryLine(report: PlayerReport): String {

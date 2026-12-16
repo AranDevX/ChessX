@@ -39,6 +39,21 @@ Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
 - **Plain-language explanations**: under the board, every labelled move gets one
   sentence, e.g. `Blunder — allows a forced mate in 2. Better was Qb6.` or
   `Inaccuracy — gives up 0.9 pawns. Better was Nf3.`
+- **Retry a blunder**: when the move on screen is a Mistake or Blunder, **Try
+  again** takes it back and pre-selects the piece that moved. Play your own
+  move and the app says at once whether it was the engine's choice or what the
+  engine preferred instead. **Back to PGN** restores the game.
+- **Practise your mistakes**: the review card lists up to four mistakes and
+  blunders from both players ("13. Rxd7 ? — try again"); tapping one jumps
+  straight to the position before it, ready for your attempt.
+- **Phase insights**: each player's accuracy is also split into Opening,
+  Middlegame and Endgame, e.g. `Opening 100% · Middlegame 78% · Endgame 91%`.
+  The opening ends where the book ends (or after ten plies if nothing was
+  recognised) and the endgame starts when both sides together have at most a
+  queen and a rook of pieces left.
+- **Chess.com import (placeholder)**: the import screen already shows the
+  planned flow — type a username, list recent games, pick one — but it is
+  inert: nothing is sent, nothing is saved, and no network permission is used.
 
 ## Build and test
 
@@ -51,9 +66,9 @@ $env:JAVA_HOME="E:\AI\Android Studio\jbr"
 
 - APK: `app\build\outputs\apk\debug\app-debug.apk` (about 89 MB, because the
   Stockfish executable with its neural network is inside it).
-- Unit tests: 102 tests covering the rules engine, SAN parsing, PGN replay,
-  evaluation, search, UCI parsing/protocol, the review, opening recognition and
-  the explanation wording.
+- Unit tests: 112 tests covering the rules engine, SAN parsing, PGN replay,
+  evaluation, search, UCI parsing/protocol, the review, opening recognition,
+  the phase split and the explanation wording.
 - Individual test class in Android Studio: right-click it and choose **Run**.
   In the terminal: `.\gradlew.bat :app:testDebugUnitTest --tests "com.example.chessx.chess.MoveGeneratorTest"`.
 
@@ -81,6 +96,7 @@ directory is executable.
 | `.../engine/OpeningBook.kt` | Recognises opening theory from the move list: longest book prefix and the deepest named line. Pure Kotlin, so it is unit-tested. |
 | `.../engine/OpeningBookStore.kt` | Loads and caches `assets/openings/openings.tsv` (Android side only). |
 | `.../engine/MoveExplanations.kt` | Turns a label into one beginner-friendly sentence ("Blunder — drops 5.2 pawns. Better was ..."). |
+| `.../engine/GamePhases.kt` | Splits a game into opening, middlegame and endgame and reports accuracy per phase. Pure Kotlin. |
 | `.../engine/UciEngine.kt` | Speaks UCI to a child process: handshake, `position`, `go`, parsing `info`/`bestmove`, timeouts and clean shutdown. |
 | `.../engine/Stockfish.kt` | Finds the bundled binary and chooses the Stockfish review settings. |
 | `.../engine/Evaluator.kt` | The fallback engine's material + piece-square-table evaluation. |
@@ -131,7 +147,8 @@ the review card.
    attacker is worth less than it. The label also requires the engine to think
    the position is still fine (loss ≤ 90 cp).
 5. Accuracy is `100 × e^(−average loss / 250)`, with single losses capped at
-   500 cp so one missed mate does not zero out a whole game.
+   500 cp so one missed mate does not zero out a whole game. The same formula
+   is applied per phase for the Opening / Middlegame / Endgame split.
 
 The move the engine itself would play is never labelled as an error. In a lost
 position every move may lose, and calling the engine's own choice a blunder is
@@ -173,7 +190,12 @@ the engine over UCI.
 - Playing a different move creates a variation and cancels the review of the
   old line; press **Analyze** to review the variation. **Back to PGN** restores
   and re-reviews the original game.
-- Variations replace the rest of the line (no variation tree yet).
+- Variations replace the rest of the line (no variation tree yet). Retrying a
+  mistake or practising one from the review card therefore drops the moves after
+  it until **Back to PGN** is pressed.
+- The Chess.com import is only a placeholder: the username field does nothing,
+  and importing games needs network access (and a policy decision about it)
+  before it can be built.
 - Only checkmate and stalemate end a game; 50-move, repetition and
   insufficient-material draws are not declared.
 - Pieces are Unicode glyphs, so their look depends on the device font.
