@@ -1,0 +1,29 @@
+# --- Android Studio / IntelliJ -------------------------------------------
+*.iml
+.idea/
+.gradle/
+.kotlin/
+build/
+/captures
+.externalNativeBuild
+.cxx
+
+# Machine-specific SDK location - never commit this.
+local.properties
+
+# --- Build outputs --------------------------------------------------------
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# --- Signing material / secrets ------------------------------------------
+*.jks
+*.keystore
+keystore.properties
+
+# --- Logs and OS junk -----------------------------------------------------
+*.log
+.DS_Store
+Thumbs.db

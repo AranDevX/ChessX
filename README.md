@@ -1,0 +1,153 @@
+# ChessX
+
+An Android chess game-analysis app written in Kotlin with Jetpack Compose.
+It imports PGN games, shows them on an interactive board, and reviews them with
+a real chess engine: **Stockfish 19**, built from the official source for
+Android, bundled in the APK and driven over the Universal Chess Interface (UCI).
+No network, no external app and no engine binary to install separately. If
+Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
+
+## What works today
+
+- **Import a PGN**: paste it, share it from another app, or open a `.pgn` file.
+- **Interactive board**: legal moves only, castling, en passant, promotion
+  picker, check and checkmate detection, board flipping.
+- **Move navigation**: step controls, clickable move list, last-move and check
+  highlights.
+- **Play on**: tap pieces to play moves. A move that differs from the PGN starts
+  a variation (the rest of the line is replaced); **Back to PGN** restores the
+  original game.
+- **Automatic game review**: the review starts by itself as soon as a game is
+  opened; **Stop** cancels it and **Analyze** / **Re-analyze** runs it again.
+  Stockfish scores every position and the moves are labelled Best, Good,
+  Inaccuracy, Mistake, Blunder or Sacrifice. An accuracy percentage and a list
+  of serious errors are shown for both players.
+- **Best-move arrow**: for the position on screen, the engine's suggestion for
+  the side to move is drawn as a translucent blue arrow (and its two squares
+  are tinted). It updates position by position while the review runs, so the
+  hint for the position you are looking at appears as soon as that position
+  has been searched.
+- **Evaluation bar with score**: the bar next to the board shows White's share
+  (growing from the bottom) and writes the score on it, e.g. `+1.2`, `-0.5` or
+  `+M3`.
+
+## Build and test
+
+`java` is not on PATH on this machine, so point Gradle at Android Studio's JDK:
+
+```powershell
+$env:JAVA_HOME="E:\AI\Android Studio\jbr"
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+- APK: `app\build\outputs\apk\debug\app-debug.apk` (about 89 MB, because the
+  Stockfish executable with its neural network is inside it).
+- Unit tests: 83 tests covering the rules engine, SAN parsing, PGN replay,
+  evaluation, search, UCI parsing/protocol and the review.
+- Individual test class in Android Studio: right-click it and choose **Run**.
+  In the terminal: `.\gradlew.bat :app:testDebugUnitTest --tests "com.example.chessx.chess.MoveGeneratorTest"`.
+
+The Stockfish binary is checked in at
+`app/src/main/jniLibs/arm64-v8a/libstockfish.so`. It is built from the official
+Stockfish `sf_19` source (`ARCH=armv8 COMP=ndk`, NDK r27c) with no source
+changes and one linker flag, `-Wl,-z,max-page-size=16384`. That flag makes all
+loadable segments 16 KB-aligned, so the binary also runs on Android 15+ devices
+using 16 KB memory pages (Android Studio warns about misaligned libraries
+otherwise). The network (`nn-1a298aa575a0.nnue`) is embedded as in the official
+release. See `app/src/main/assets/stockfish/SOURCE.txt` for the exact build
+command.
+
+It is packaged as a native library and extracted at install time
+(`useLegacyPackaging`), because Android 10+ does not allow an app to execute
+files it wrote to its own data directory. The installer's native library
+directory is executable.
+
+## Code layout
+
+| Path | Contents |
+|---|---|
+| `app/src/main/java/com/example/chessx/chess/` | Pure Kotlin chess rules: `Position`, move generation, SAN, PGN replay. No Android imports, so it runs in plain JVM tests. |
+| `.../engine/AnalysisEngine.kt` | The interface the review uses, plus the shared mate-score conversion. |
+| `.../engine/UciEngine.kt` | Speaks UCI to a child process: handshake, `position`, `go`, parsing `info`/`bestmove`, timeouts and clean shutdown. |
+| `.../engine/Stockfish.kt` | Finds the bundled binary and chooses the Stockfish review settings. |
+| `.../engine/Evaluator.kt` | The fallback engine's material + piece-square-table evaluation. |
+| `.../engine/ChessEngine.kt` | The fallback engine: negamax with alpha-beta, iterative deepening, move ordering and quiescence. |
+| `.../engine/GameAnalyzer.kt` | Runs an engine over a whole game, turns score losses into labels, and builds player reports. |
+| `.../pgn/PgnParser.kt` | Tolerant PGN reader (headers, comments, variations, NAGs, coordinate moves). |
+| `.../ui/` | Compose screens: home/import, board, game screen, review widgets. |
+| `app/src/main/jniLibs/arm64-v8a/libstockfish.so` | Bundled Stockfish 19 executable (arm64, 16 KB-aligned). |
+| `app/src/main/assets/stockfish/` | Stockfish licence (GPLv3) and source information. |
+
+## How the review decides a label
+
+1. **Stockfish 19** is started once per review. Each position is searched to
+   depth 16, but never for more than one second. A whole game therefore takes a
+   few seconds on a fast phone, or tens of seconds for a long game on a slow
+   one; the progress row shows how far it has got and **Stop** cancels it.
+   The review starts automatically when a game is opened. Each finished
+   position immediately updates the evaluation bar and the best-move arrow, and
+   the full summary and move badges appear when the last position is done.
+   Depth 16 matters in sharp positions: a depth-12 search can miss a short
+   forced mate and mislabel the winning move.
+2. A move is judged by comparing the score before it with the score after it.
+   Both searches use the same time and depth limits, so the comparison is fair.
+   (The built-in fallback engine goes further and scores the played move inside
+   the *same* search as the best move, which removes horizon effects.)
+3. The score difference (centipawn loss) becomes a label. With Stockfish:
+   - 250+ → Blunder
+   - 100+ → Mistake
+   - 50+ → Inaccuracy
+   - 15 or less, or the engine's own choice → Best
+   - otherwise → Good
+
+   The fallback engine uses gentler thresholds (400 / 200 / 80) because a
+   shallow search's scores move around more.
+   A move that still leaves the player at least two pawns ahead is never
+   labelled worse than **Good**: throwing away part of a won position is not
+   the same as throwing away the game.
+4. A move is marked **Sacrifice** (`‼`) when it offers material — the moved
+   piece is worth at least two pawns more than what it captured, the opponent
+   can capture it, and either the piece is undefended or the opponent's cheapest
+   attacker is worth less than it. The label also requires the engine to think
+   the position is still fine (loss ≤ 90 cp).
+5. Accuracy is `100 × e^(−average loss / 250)`, with single losses capped at
+   500 cp so one missed mate does not zero out a whole game.
+
+The move the engine itself would play is never labelled as an error. In a lost
+position every move may lose, and calling the engine's own choice a blunder is
+not useful feedback. There is one exception: if the game was not lost and the
+move walks into forced mate, it is a **Blunder** even when the search picked it
+as its best move.
+
+## Stockfish licence
+
+Stockfish is free software under the **GNU General Public License v3**. The full
+licence text is bundled in `app/src/main/assets/stockfish/COPYING.txt`, and
+`SOURCE.txt` records the exact release, where to get the corresponding source
+(the official `official-stockfish/Stockfish` repository, tag `sf_19`) and how
+the bundled executable was built. ChessX changes no Stockfish source code; it
+only builds the official source with a 16 KB page-size linker flag and talks to
+the engine over UCI.
+
+## Known limits
+
+- The bundled Stockfish binary is **arm64 only**. On a 32-bit or x86 device the
+  app still installs, but the review uses the built-in Kotlin engine and the
+  summary card says "ChessX engine". The same fallback happens if a device
+  refuses to execute the bundled binary.
+- The APK is large (~89 MB) because Stockfish 19 embeds its neural network.
+  Starting the engine takes roughly a second; the first reviewed position waits
+  for that.
+- Reviews are not saved; rotating the phone or leaving the screen drops them
+  and starts the automatic review again.
+- Playing a different move creates a variation and cancels the review of the
+  old line; press **Analyze** to review the variation. **Back to PGN** restores
+  and re-reviews the original game.
+- Variations replace the rest of the line (no variation tree yet).
+- Only checkmate and stalemate end a game; 50-move, repetition and
+  insufficient-material draws are not declared.
+- Pieces are Unicode glyphs, so their look depends on the device font.
+- The best-move arrow shows only the engine's first choice; there is no
+  multi-move line or separate "show/hide hint" switch yet.
+- The engine interface is generic: a future step can add a "Play vs engine"
+  mode without changing the review UI.

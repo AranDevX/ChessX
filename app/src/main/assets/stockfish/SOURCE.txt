@@ -1,0 +1,37 @@
+Stockfish in ChessX
+===================
+
+ChessX bundles Stockfish 19 built from the official source:
+
+  https://github.com/official-stockfish/Stockfish/releases/tag/sf_19
+  source: the source tree under `src/` in the official release archive
+  (stockfish-android-arm64-universal.tar.gz), identical to the GitHub tag sf_19
+  at https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz
+
+The executable is stored in the APK as
+`lib/arm64-v8a/libstockfish.so` and is run as a normal child process over the
+Universal Chess Interface (UCI).
+
+No Stockfish source code was changed. The binary was built from that source
+with Android NDK r27c and one extra linker flag so that every loadable segment
+is aligned to 16 KB (required on Android 15+ devices that use 16 KB pages):
+
+  make -j build ARCH=armv8 COMP=ndk \
+       EXTRALDFLAGS="-Wl,-z,max-page-size=16384 -static -static-libgcc"
+  llvm-strip --strip-all stockfish
+
+This produces a static AArch64 executable with embedded default neural network
+(nn-1a298aa575a0.nnue, downloaded by Stockfish's scripts/net.sh from the
+official network server and verified by its SHA-256 name). The build is the
+plain armv8 variant (no dotprod requirement), so it runs on any arm64 Android
+device.
+
+Stockfish is free software licensed under the GNU General Public License,
+version 3. The full license text is in `COPYING.txt` next to this file.
+
+The corresponding source code is available from the release page above
+(tag `sf_19`). ChessX itself contains no Stockfish source code; it only ships
+the executable built from the official source and talks to it over UCI.
+
+If the binary cannot run on a device (for example a 32-bit phone), ChessX
+falls back to its own small Kotlin engine and the review still works.
