@@ -23,6 +23,9 @@ local.properties
 *.keystore
 keystore.properties
 
+# --- Local reference material (not part of the project) -------------------
+ideas/
+
 # --- Logs and OS junk -----------------------------------------------------
 *.log
 .DS_Store
