@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -167,7 +168,10 @@ fun AnalysisSummary(
     blackName: String,
     modifier: Modifier = Modifier,
     practice: List<PracticeItem> = emptyList(),
-    onPractise: (Int) -> Unit = {}
+    onPractise: (Int) -> Unit = {},
+    /** How many of the mistakes can be turned into an answerable puzzle. */
+    drillSize: Int = 0,
+    onStartDrill: () -> Unit = {}
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -221,6 +225,14 @@ fun AnalysisSummary(
                             style = MaterialTheme.typography.bodyMedium,
                             color = qualityColor(item.quality)
                         )
+                    }
+                }
+                if (drillSize > 0) {
+                    Button(
+                        onClick = onStartDrill,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Start puzzle drill ($drillSize)")
                     }
                 }
             }
@@ -291,6 +303,8 @@ data class PracticeItem(
  *
  * Only mistakes and blunders are offered: an inaccuracy is usually fine to
  * leave alone, and a long game could otherwise fill the card with buttons.
+ * A move the engine would have played itself is skipped too (see
+ * [canPractise]): there would be no better answer to find.
  * [limit] keeps the review card short.
  */
 fun practiceItems(
@@ -301,7 +315,8 @@ fun practiceItems(
     if (review == null) {
         return@mapIndexedNotNull null
     }
-    if (review.quality != MoveQuality.MISTAKE && review.quality != MoveQuality.BLUNDER) {
+    // canPractise also skips a "blunder" the engine would have played itself.
+    if (!canPractise(review)) {
         return@mapIndexedNotNull null
     }
     val step = steps.getOrNull(index) ?: return@mapIndexedNotNull null

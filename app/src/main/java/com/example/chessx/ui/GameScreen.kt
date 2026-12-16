@@ -130,6 +130,10 @@ fun GameScreen(
     // A mistake the player is trying to find a better answer to. The bad move
     // is taken back and the board waits for a new one.
     var practice by remember(pgn) { mutableStateOf<Practice?>(null) }
+    // A puzzle drill over the review's mistakes, or null when not drilling.
+    var drill by remember(pgn) { mutableStateOf<DrillState?>(null) }
+    // Where the player was before the drill, so finishing puts them back there.
+    var drillReturnIndex by remember(pgn) { mutableIntStateOf(0) }
 
     val index = currentIndex.coerceIn(0, steps.lastIndex)
     val position = steps[index].position
@@ -258,9 +262,14 @@ fun GameScreen(
     }
 
     fun playMove(move: Move) {
-        val retry = practice
-        val retryPosition = retry != null && index == retry.stepIndex - 1
+        // A retry waiting at this position: the move about to be played is the answer.
+        val retry = practice?.takeIf { index == it.stepIndex - 1 }
         val playedSan = San.toSan(position, move)
+        // The drill is on, and its current puzzle is exactly this position.
+        val drilling = drill
+        val answeringDrill = drilling?.takeIf {
+            !it.answered && it.current?.stepIndex == index + 1
+        }
         val existingNext = steps.getOrNull(index + 1)
         if (existingNext != null && existingNext.move == move) {
             // The move is exactly the next move of the current line: just follow it.
@@ -271,11 +280,12 @@ fun GameScreen(
             val step = GameStep(move = move, san = playedSan, position = nextPosition)
             steps = steps.take(index + 1) + step
             currentIndex = index + 1
-            // The review described the old line, so it no longer applies.
-            clearAnalysis()
+            // The review described the old line, so it no longer applies. A drill
+            // keeps it: finishing the drill restores the line and its labels.
+            if (drilling == null) clearAnalysis()
         }
         // Say straight away whether the retry found the engine's move.
-        if (retryPosition && retry != null) {
+        if (retry != null) {
             val verdict = when {
                 retry.bestMove != null && retry.bestMove == move ->
                     "Correct — $playedSan is the engine's best move."
@@ -284,6 +294,9 @@ fun GameScreen(
                 else -> "You played $playedSan."
             }
             practice = retry.copy(result = verdict)
+        }
+        if (answeringDrill != null) {
+            drill = answeringDrill.answer(move, playedSan)
         }
         clearSelection()
     }
@@ -315,6 +328,39 @@ fun GameScreen(
         selectedSquare = badMove.from
         selectedMoves = MoveGenerator.legalMovesFrom(steps[currentIndex].position, badMove.from)
         pendingPromotion = null
+    }
+
+    /** Puts the board on the puzzle's position, with the mistake not yet played. */
+    fun showPuzzle(state: DrillState) {
+        val puzzle = state.current ?: return
+        steps = timeline.steps.take(puzzle.stepIndex)
+        currentIndex = puzzle.stepIndex - 1
+        clearSelection()
+    }
+
+    /**
+     * Starts a drill over the review's biggest mistakes: each one is taken back
+     * and the player looks for the engine's move instead. One point per move
+     * found. The review is kept while drilling, so finishing the drill brings
+     * the labels back without another engine pass.
+     */
+    fun startDrill() {
+        val result = activeAnalysis ?: return
+        val puzzles = drillPuzzles(result, timeline.steps)
+        if (puzzles.isEmpty()) return
+        drillReturnIndex = index
+        practice = null
+        val state = DrillState(puzzles)
+        drill = state
+        showPuzzle(state)
+    }
+
+    /** Leaves the drill and puts the original game and its review back. */
+    fun finishDrill() {
+        drill = null
+        steps = timeline.steps
+        currentIndex = drillReturnIndex.coerceIn(0, steps.lastIndex)
+        clearSelection()
     }
 
     fun onSquareClick(square: Int) {
@@ -524,15 +570,14 @@ fun GameScreen(
                         )
                     }
                 }
-                val retryable = activeAnalysis?.reviewAt(index)?.let {
-                    it.quality == MoveQuality.MISTAKE || it.quality == MoveQuality.BLUNDER
-                } == true
+                val retryable = activeAnalysis?.reviewAt(index)?.let { canPractise(it) } == true
                 if (retryable && practice?.stepIndex != index) {
                     TextButton(onClick = { startPractice(index) }) {
                         Text("Try again")
                     }
                 }
-                if (isVariation) {
+                // A drill keeps the board: it decides which puzzle is shown.
+                if (isVariation && drill == null) {
                     TextButton(onClick = {
                         steps = timeline.steps
                         currentIndex = 0
@@ -545,6 +590,19 @@ fun GameScreen(
                         Text("Back to PGN")
                     }
                 }
+            }
+
+            // A running drill gets its own bar: prompt, verdict and the score.
+            drill?.let { state ->
+                DrillCard(
+                    state = state,
+                    onNext = {
+                        val next = state.next()
+                        drill = next
+                        if (!next.finished) showPuzzle(next)
+                    },
+                    onFinish = { finishDrill() }
+                )
             }
 
             // Playback controls.
@@ -586,7 +644,7 @@ fun GameScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (moveRows.isNotEmpty()) {
+                if (moveRows.isNotEmpty() && drill == null) {
                     TextButton(
                         onClick = { if (analysisRunning) stopAnalysis() else startAnalysis() },
                         contentPadding = PaddingValues(horizontal = 8.dp)
@@ -654,7 +712,9 @@ fun GameScreen(
                                 blackName = game.black,
                                 modifier = Modifier.padding(bottom = 6.dp),
                                 practice = practiseItems,
-                                onPractise = { startPractice(it) }
+                                onPractise = { startPractice(it) },
+                                drillSize = drillPuzzles(result, steps).size,
+                                onStartDrill = { startDrill() }
                             )
                         }
                     }

@@ -4,8 +4,10 @@ An Android chess game-analysis app written in Kotlin with Jetpack Compose.
 It imports PGN games, shows them on an interactive board, and reviews them with
 a real chess engine: **Stockfish 19**, built from the official source for
 Android, bundled in the APK and driven over the Universal Chess Interface (UCI).
-No network, no external app and no engine binary to install separately. If
+There is no external app and no engine binary to install separately. If
 Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
+The one optional use of the network is importing your own recent games from
+Chess.com, and only when you press that button.
 
 ## What works today
 
@@ -46,14 +48,21 @@ Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
 - **Practise your mistakes**: the review card lists up to four mistakes and
   blunders from both players ("13. Rxd7 ? — try again"); tapping one jumps
   straight to the position before it, ready for your attempt.
+- **Puzzle drill**: the same card can turn up to five of those mistakes into a
+  scored drill. Each puzzle is set up again, the engine's move stays hidden until
+  you answer, and the card keeps the score ("Puzzle 2 of 4 · 1 point") and ends
+  with a summary. A move the engine would have played itself is never used as a
+  puzzle, because there would be no better move to find.
 - **Phase insights**: each player's accuracy is also split into Opening,
   Middlegame and Endgame, e.g. `Opening 100% · Middlegame 78% · Endgame 91%`.
   The opening ends where the book ends (or after ten plies if nothing was
   recognised) and the endgame starts when both sides together have at most a
   queen and a rook of pieces left.
-- **Chess.com import (placeholder)**: the import screen already shows the
-  planned flow — type a username, list recent games, pick one — but it is
-  inert: nothing is sent, nothing is saved, and no network permission is used.
+- **Chess.com import**: type your Chess.com username in the import card and the
+  ten newest finished games are listed with their result, time control and date;
+  tap one to review it. ChessX contacts `api.chess.com` only when you press the
+  button, keeps the fetched games in memory only, and stores neither the username
+  nor the games. Everything else in the app works offline.
 
 ## Build and test
 
@@ -66,9 +75,9 @@ $env:JAVA_HOME="E:\AI\Android Studio\jbr"
 
 - APK: `app\build\outputs\apk\debug\app-debug.apk` (about 89 MB, because the
   Stockfish executable with its neural network is inside it).
-- Unit tests: 112 tests covering the rules engine, SAN parsing, PGN replay,
+- Unit tests: 122 tests covering the rules engine, SAN parsing, PGN replay,
   evaluation, search, UCI parsing/protocol, the review, opening recognition,
-  the phase split and the explanation wording.
+  the phase split, the explanation wording, the retry list and the puzzle drill.
 - Individual test class in Android Studio: right-click it and choose **Run**.
   In the terminal: `.\gradlew.bat :app:testDebugUnitTest --tests "com.example.chessx.chess.MoveGeneratorTest"`.
 
@@ -103,7 +112,10 @@ directory is executable.
 | `.../engine/ChessEngine.kt` | The fallback engine: negamax with alpha-beta, iterative deepening, move ordering and quiescence. |
 | `.../engine/GameAnalyzer.kt` | Runs an engine over a whole game, turns score losses into labels, and builds player reports. |
 | `.../pgn/PgnParser.kt` | Tolerant PGN reader (headers, comments, variations, NAGs, coordinate moves). |
-| `.../ui/` | Compose screens: home/import, board, game screen, review widgets. |
+| `.../net/ChessCom.kt` | Builds the Chess.com API URLs, parses the JSON and fetches recent games with friendly errors. URL building and parsing are plain Kotlin, so they run in JVM tests. |
+| `.../net/Json.kt` | A small JSON reader, enough for the Chess.com answers and dependency-free. |
+| `.../ui/Drill.kt` | The puzzle drill as plain Kotlin: which mistakes become puzzles, scoring, and the wording. Unit-tested without Android. |
+| `.../ui/` | Compose screens: home/import, board, game screen, review widgets, drill card. |
 | `app/src/main/jniLibs/arm64-v8a/libstockfish.so` | Bundled Stockfish 19 executable (arm64, 16 KB-aligned). |
 | `app/src/main/assets/stockfish/` | Stockfish licence (GPLv3) and source information. |
 | `app/src/main/assets/openings/` | Opening book (`openings.tsv`), its CC0 licence and provenance. |
@@ -191,11 +203,15 @@ the engine over UCI.
   old line; press **Analyze** to review the variation. **Back to PGN** restores
   and re-reviews the original game.
 - Variations replace the rest of the line (no variation tree yet). Retrying a
-  mistake or practising one from the review card therefore drops the moves after
-  it until **Back to PGN** is pressed.
-- The Chess.com import is only a placeholder: the username field does nothing,
-  and importing games needs network access (and a policy decision about it)
-  before it can be built.
+  mistake, practising one from the review card or answering a puzzle therefore
+  drops the moves after it until **Back to PGN** (or the end of the drill) is
+  pressed.
+- Chess.com import needs an internet connection. It reads your public games from
+  `api.chess.com`; offline or when Chess.com is down the card says so, and
+  pasting the PGN still works.
+- A depth-limited engine can call a move a blunder that it would also have
+  played itself. Those moves are still reviewed, but never offered for retry or
+  as a puzzle, because there would be no better move to find.
 - Only checkmate and stalemate end a game; 50-move, repetition and
   insufficient-material draws are not declared.
 - Pieces are Unicode glyphs, so their look depends on the device font.

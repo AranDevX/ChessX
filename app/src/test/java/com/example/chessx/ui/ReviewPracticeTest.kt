@@ -32,12 +32,12 @@ class ReviewPracticeTest {
         return steps
     }
 
-    private fun review(index: Int, quality: MoveQuality): MoveReview = MoveReview(
+    private fun review(index: Int, quality: MoveQuality, wasBestMove: Boolean = quality == MoveQuality.BEST): MoveReview = MoveReview(
         stepIndex = index,
         mover = if (index % 2 == 1) Color.WHITE else Color.BLACK,
         quality = quality,
         lossCp = if (quality == MoveQuality.BLUNDER) 500 else 0,
-        wasBestMove = quality == MoveQuality.BEST
+        wasBestMove = wasBestMove
     )
 
     private fun analysis(reviews: List<MoveReview?>) = GameAnalysis(
@@ -92,6 +92,20 @@ class ReviewPracticeTest {
         assertEquals("2. Nf3", items[1].label)
         assertEquals(MoveQuality.BLUNDER, items[0].quality)
         assertEquals(MoveQuality.MISTAKE, items[1].quality)
+    }
+
+    @Test
+    fun practiceSkipsAMoveTheEngineWouldHavePlayedItself() {
+        val steps = timeline("e4", "e5", "Nf3", "Nc6")
+        val result = analysis(
+            listOf(
+                null,
+                review(1, MoveQuality.BLUNDER, wasBestMove = true),
+                review(2, MoveQuality.BLUNDER)
+            )
+        )
+
+        assertEquals(listOf(2), practiceItems(result, steps).map { it.stepIndex })
     }
 
     @Test
