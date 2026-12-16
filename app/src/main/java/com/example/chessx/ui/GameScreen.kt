@@ -58,9 +58,12 @@ import com.example.chessx.chess.San
 import com.example.chessx.chess.status
 import com.example.chessx.engine.AnalysisConfig
 import com.example.chessx.engine.AnalysisEngine
+import com.example.chessx.engine.BundledOpenings
 import com.example.chessx.engine.Evaluator
 import com.example.chessx.engine.GameAnalysis
 import com.example.chessx.engine.GameAnalyzer
+import com.example.chessx.engine.MoveExplanations
+import com.example.chessx.engine.MoveQuality
 import com.example.chessx.engine.MoveReview
 import com.example.chessx.engine.PositionAnalysis
 import com.example.chessx.engine.Stockfish
@@ -74,6 +77,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.abs
 
 /**
  * Shows a loaded game: the board, playback controls and the move list.
@@ -130,6 +134,8 @@ fun GameScreen(
     val isVariation = steps != timeline.steps
     val moveRows = remember(steps) { buildMoveRows(steps) }
     val activeAnalysis = analysis?.takeIf { analysisSteps == steps }
+    // The bundled opening book is read once per app process.
+    val openings = remember(context) { BundledOpenings.get(context) }
 
     fun clearSelection() {
         selectedSquare = NO_SQUARE
@@ -189,7 +195,10 @@ fun GameScreen(
                                         livePositions + (positionIndex to positionAnalysis)
                                 }
                             }
-                        }
+                        },
+                        // Opening theory is recognised so it is not graded as a
+                        // mistake, and so the summary can name the opening.
+                        book = openings
                     )
 
                 val stockfish = Stockfish.create(context)
@@ -437,6 +446,15 @@ fun GameScreen(
                     if (hint.isNotEmpty()) {
                         Text(
                             text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    // What the last move's label means, once the review knows it.
+                    val explanation = explanationFor(activeAnalysis, index, status)
+                    if (explanation != null) {
+                        Text(
+                            text = explanation,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -794,6 +812,33 @@ private fun statusText(
     }
 
     return "$lastMove · $turnText"
+}
+
+/**
+ * A sentence about the move that led to [index], or null before the review has
+ * produced one. A mate score is turned round for the player who just moved.
+ */
+private fun explanationFor(
+    analysis: GameAnalysis?,
+    index: Int,
+    status: GameStatus
+): String? {
+    val review = analysis?.reviewAt(index) ?: return null
+    val after = analysis.positions.getOrNull(index)
+    val mateAgainstMover = after?.mateIn?.let { mate ->
+        val against = if (review.mover == ChessColor.WHITE) mate < 0 else mate > 0
+        if (against) abs(mate) else null
+    }
+    return MoveExplanations.describe(
+        MoveExplanations.Input(
+            quality = review.quality,
+            lossCp = review.lossCp,
+            bestSan = analysis.positions.getOrNull(index - 1)?.bestSan,
+            wasBestMove = review.wasBestMove,
+            deliversCheckmate = status == GameStatus.CHECKMATE && review.quality == MoveQuality.BEST,
+            forcedMateAgainstMover = mateAgainstMover
+        )
+    )
 }
 
 private fun subtitleFor(game: PgnGame): String {

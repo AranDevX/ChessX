@@ -22,7 +22,13 @@ enum class MoveQuality(val title: String) {
     INACCURACY("Inaccuracy"),
     MISTAKE("Mistake"),
     BLUNDER("Blunder"),
-    SACRIFICE("Sacrifice")
+    SACRIFICE("Sacrifice"),
+
+    /**
+     * A move that is still inside known opening theory. It is not the player's
+     * own idea, so it is never labelled a mistake and is left out of accuracy.
+     */
+    BOOK("Book")
 }
 
 /** What the engine thinks about one position. Scores are from White's view. */
@@ -49,12 +55,22 @@ data class MoveReview(
     val wasBestMove: Boolean
 )
 
+/** The named opening a game reached, plus how much of it was theory. */
+data class OpeningSummary(
+    val eco: String,
+    val name: String,
+    /** Number of opening moves (plies) that are still theory. */
+    val bookPlies: Int
+)
+
 /** A summary of one player's moves. */
 data class PlayerReport(
     val moveCount: Int,
     val accuracyPercent: Int,
     val averageLossCp: Int,
-    val counts: Map<MoveQuality, Int>
+    val counts: Map<MoveQuality, Int>,
+    /** How many of this player's moves were not graded because they are theory. */
+    val bookMoves: Int = 0
 ) {
     fun count(quality: MoveQuality): Int = counts[quality] ?: 0
 }
@@ -68,7 +84,9 @@ data class GameAnalysis(
     val white: PlayerReport,
     val black: PlayerReport,
     /** Which engine produced the review, e.g. "Stockfish 19". */
-    val engineName: String = "ChessX engine"
+    val engineName: String = "ChessX engine",
+    /** The opening recognised from the played moves, or null if none matched. */
+    val opening: OpeningSummary? = null
 ) {
     fun reviewAt(index: Int): MoveReview? = reviews.getOrNull(index)
 }
@@ -123,6 +141,10 @@ object GameAnalyzer {
      * UI can already show the evaluation and best move for that position while
      * the rest of the game is still being reviewed. The final [GameAnalysis] is
      * only returned once every position is done.
+     *
+     * [book] recognises opening theory. Moves inside it are labelled
+     * [MoveQuality.BOOK] and left out of the accuracy numbers, because copying
+     * a known opening is not a decision the player should be graded on.
      */
     fun analyze(
         steps: List<GameStep>,
@@ -130,9 +152,19 @@ object GameAnalyzer {
         engine: AnalysisEngine? = null,
         isCancelled: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-        onPosition: (index: Int, analysis: PositionAnalysis) -> Unit = { _, _ -> }
+        onPosition: (index: Int, analysis: PositionAnalysis) -> Unit = { _, _ -> },
+        book: OpeningBook? = null
     ): GameAnalysis? {
         if (steps.isEmpty()) return null
+
+        // The played moves in SAN, up to the first one without notation.
+        val sanMoves = steps.asSequence()
+            .drop(1)
+            .takeWhile { it.san != null }
+            .map { it.san!! }
+            .toList()
+        val bookPlies = book?.bookLength(sanMoves) ?: 0
+        val openingEntry = book?.lineFor(sanMoves)
 
         val activeEngine = engine
             ?: Searcher(maxDepth = config.depth, timeLimitMs = config.timePerMoveMs)
@@ -164,7 +196,7 @@ object GameAnalyzer {
                 continue
             }
             val before = steps[index - 1].position
-            reviews += MoveClassifier.review(
+            val review = MoveClassifier.review(
                 stepIndex = index,
                 mover = before.sideToMove,
                 positionBefore = before,
@@ -174,6 +206,13 @@ object GameAnalyzer {
                 after = positions[index],
                 thresholds = config.thresholds
             )
+            // Opening theory is not judged: the player is following a known
+            // line, and an engine at a fixed depth can easily disagree with it.
+            reviews += if (index <= bookPlies) {
+                review.copy(quality = MoveQuality.BOOK, lossCp = 0)
+            } else {
+                review
+            }
         }
 
         val realReviews = reviews.filterNotNull()
@@ -182,7 +221,10 @@ object GameAnalyzer {
             reviews = reviews,
             white = buildReport(realReviews, Color.WHITE, config.maxLossForStats),
             black = buildReport(realReviews, Color.BLACK, config.maxLossForStats),
-            engineName = activeEngine.name
+            engineName = activeEngine.name,
+            opening = openingEntry?.let {
+                OpeningSummary(eco = it.eco, name = it.name, bookPlies = bookPlies)
+            }
         )
     }
 
@@ -231,20 +273,26 @@ object GameAnalyzer {
         maxLossForStats: Int
     ): PlayerReport {
         val mine = reviews.filter { it.mover == color }
-        if (mine.isEmpty()) {
+        val counts = mine.groupingBy { it.quality }.eachCount()
+        // Book moves are shown in the list but never count against accuracy.
+        val graded = mine.filter { it.quality != MoveQuality.BOOK }
+        val bookMoves = mine.size - graded.size
+        if (graded.isEmpty()) {
             return PlayerReport(
-                moveCount = 0,
+                moveCount = mine.size,
                 accuracyPercent = 100,
                 averageLossCp = 0,
-                counts = emptyMap()
+                counts = counts,
+                bookMoves = bookMoves
             )
         }
-        val averageLoss = mine.sumOf { it.lossCp.coerceAtMost(maxLossForStats) } / mine.size
+        val averageLoss = graded.sumOf { it.lossCp.coerceAtMost(maxLossForStats) } / graded.size
         return PlayerReport(
             moveCount = mine.size,
             accuracyPercent = accuracyFrom(averageLoss),
             averageLossCp = averageLoss,
-            counts = mine.groupingBy { it.quality }.eachCount()
+            counts = counts,
+            bookMoves = bookMoves
         )
     }
 }

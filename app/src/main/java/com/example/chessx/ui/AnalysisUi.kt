@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.chessx.engine.GameAnalysis
 import com.example.chessx.engine.MoveQuality
+import com.example.chessx.engine.OpeningSummary
 import com.example.chessx.engine.PlayerReport
 import com.example.chessx.engine.PositionAnalysis
 import com.example.chessx.ui.theme.ChessXTheme
@@ -49,6 +50,7 @@ fun qualityMarker(quality: MoveQuality): String = when (quality) {
     MoveQuality.MISTAKE -> "?"
     MoveQuality.BLUNDER -> "??"
     MoveQuality.SACRIFICE -> "‼"
+    MoveQuality.BOOK -> "B"
 }
 
 /** The colour of a review marker. Kept as plain colours so it works in any theme. */
@@ -59,6 +61,7 @@ fun qualityColor(quality: MoveQuality): ComposeColor = when (quality) {
     MoveQuality.MISTAKE -> ComposeColor(0xFFEF6C00)
     MoveQuality.BLUNDER -> ComposeColor(0xFFC62828)
     MoveQuality.SACRIFICE -> ComposeColor(0xFF6A1B9A)
+    MoveQuality.BOOK -> ComposeColor(0xFF616161)
 }
 
 /**
@@ -186,10 +189,17 @@ fun AnalysisSummary(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            analysis.opening?.let { opening ->
+                Text(
+                    text = openingLine(opening),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             PlayerReportLine(name = whiteName.ifBlank { "White" }, report = analysis.white)
             PlayerReportLine(name = blackName.ifBlank { "Black" }, report = analysis.black)
             Text(
-                text = "★ best · ! good · ?! inaccuracy · ? mistake · ?? blunder · ‼ sacrifice",
+                text = "★ best · ! good · ?! inaccuracy · ? mistake · ?? blunder · ‼ sacrifice · B book",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -226,7 +236,7 @@ private fun PlayerReportLine(name: String, report: PlayerReport) {
 
 /** "2 blunders, 1 mistake · average loss 64 cp" (or similar). */
 private fun summaryLine(report: PlayerReport): String {
-    val issues = listOf(
+    val parts = listOf(
         MoveQuality.BLUNDER,
         MoveQuality.MISTAKE,
         MoveQuality.INACCURACY
@@ -239,9 +249,27 @@ private fun summaryLine(report: PlayerReport): String {
         } else {
             null
         }
+    }.toMutableList()
+    if (report.bookMoves > 0) {
+        parts += if (report.bookMoves == 1) {
+            "1 book move"
+        } else {
+            "${report.bookMoves} book moves"
+        }
     }
-    val issuesText = if (issues.isEmpty()) "no serious errors" else issues.joinToString(", ")
-    return "$issuesText · average loss ${report.averageLossCp} cp"
+    val summary = if (parts.isEmpty()) "no serious errors" else parts.joinToString(", ")
+    return "$summary · average loss ${report.averageLossCp} cp"
+}
+
+/**
+ * "Opening: Italian Game (C50) · book through move 3".
+ *
+ * The move number is the full move in which theory ends, e.g. five book plies
+ * means both sides followed the book up to White's third move.
+ */
+internal fun openingLine(opening: OpeningSummary): String {
+    val throughMove = (opening.bookPlies + 1) / 2
+    return "Opening: ${opening.name} (${opening.eco}) · book through move $throughMove"
 }
 
 private fun plural(word: String): String =

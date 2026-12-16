@@ -443,4 +443,53 @@ class GameAnalyzerTest {
         assertEquals(MoveQuality.MISTAKE, strict.quality)
         assertEquals(120, forgiving.lossCp)
     }
+
+    @Test
+    fun openingTheoryIsLabelledBookAndNotGraded() {
+        val steps = timeline(Position.START_FEN, "e4", "e5", "Nf3", "Nc6", "Bc4")
+        val book = OpeningBook.parse("C50\tItalian Game\te4 e5 Nf3 Nc6 Bc4")
+        val analysis = GameAnalyzer.analyze(steps, fastConfig, book = book)!!
+
+        for (index in 1..5) {
+            assertEquals(MoveQuality.BOOK, analysis.reviewAt(index)!!.quality)
+        }
+        assertEquals("Italian Game", analysis.opening?.name)
+        assertEquals("C50", analysis.opening?.eco)
+        assertEquals(5, analysis.opening?.bookPlies)
+        assertEquals(3, analysis.white.bookMoves)
+        assertEquals(2, analysis.black.bookMoves)
+        // Theory is not graded, so a book-only game is 100% accurate.
+        assertEquals(100, analysis.white.accuracyPercent)
+        assertEquals(0, analysis.white.averageLossCp)
+    }
+
+    @Test
+    fun bookEndsAtTheFirstMoveOutsideTheory() {
+        val steps = timeline(
+            Position.START_FEN,
+            "e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "h3"
+        )
+        val book = OpeningBook.parse(
+            "C50\tItalian Game: Giuoco Piano\te4 e5 Nf3 Nc6 Bc4 Bc5"
+        )
+        val analysis = GameAnalyzer.analyze(steps, fastConfig, book = book)!!
+
+        assertEquals(6, analysis.opening?.bookPlies)
+        assertEquals(MoveQuality.BOOK, analysis.reviewAt(6)!!.quality)
+        assertTrue(
+            "the move after the book must be graded normally",
+            analysis.reviewAt(7)!!.quality != MoveQuality.BOOK
+        )
+    }
+
+    @Test
+    fun withoutABookNothingIsLabelledBook() {
+        val steps = timeline(Position.START_FEN, "e4", "e5")
+        val analysis = GameAnalyzer.analyze(steps, fastConfig)!!
+
+        assertNull(analysis.opening)
+        assertTrue(
+            analysis.reviews.filterNotNull().none { it.quality == MoveQuality.BOOK }
+        )
+    }
 }

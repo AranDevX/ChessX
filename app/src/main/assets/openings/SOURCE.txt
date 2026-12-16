@@ -1,0 +1,36 @@
+ChessX opening book
+===================
+
+What this is
+------------
+Opening names, ECO codes and their main lines, used to recognise when a game
+is still following known theory. See `openings.tsv` in this folder.
+
+Where it comes from
+-------------------
+Source: https://github.com/lichess-org/chess-openings
+Files:  a.tsv, b.tsv, c.tsv, d.tsv and e.tsv from the `master` branch,
+        downloaded on 2026-12-16.
+
+Licence
+-------
+The Lichess opening data is released under CC0 1.0 Universal (public domain
+dedication). The full licence text is in `COPYING.txt` next to this file.
+
+What we changed
+---------------
+Only the packaging: the five tab-separated files were merged into one, and each
+line was rewritten from
+
+    eco <TAB> name <TAB> 1. e4 e5 2. Nf3 ...
+
+to
+
+    eco <TAB> name <TAB> e4 e5 Nf3 ...
+
+i.e. move numbers were removed and the moves are separated by single spaces.
+The opening names, ECO codes and move sequences are otherwise unchanged.
+
+The app itself does not copy code from Lichess or from any other chess app.
+The matching logic in `engine/OpeningBook.kt` is original ChessX code; only the
+reference data is borrowed, which its licence explicitly allows.

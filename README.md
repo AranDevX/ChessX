@@ -20,8 +20,8 @@ Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
 - **Automatic game review**: the review starts by itself as soon as a game is
   opened; **Stop** cancels it and **Analyze** / **Re-analyze** runs it again.
   Stockfish scores every position and the moves are labelled Best, Good,
-  Inaccuracy, Mistake, Blunder or Sacrifice. An accuracy percentage and a list
-  of serious errors are shown for both players.
+  Inaccuracy, Mistake, Blunder or Sacrifice (and Book for opening theory). An
+  accuracy percentage and a list of serious errors are shown for both players.
 - **Best-move arrow**: for the position on screen, the engine's suggestion for
   the side to move is drawn as a translucent blue arrow (and its two squares
   are tinted). It updates position by position while the review runs, so the
@@ -30,6 +30,15 @@ Stockfish cannot run on a device, a small built-in Kotlin engine takes over.
 - **Evaluation bar with score**: the bar next to the board shows White's share
   (growing from the bottom) and writes the score on it, e.g. `+1.2`, `-0.5` or
   `+M3`.
+- **Opening recognition**: games are matched against a bundled book of about
+  3,900 named theory lines (ECO A00–E99). The review card names the
+  opening (e.g. "Italian Game: Giuoco Piano (C50)") and says through which move
+  the game stayed in theory. Moves inside the book are labelled **Book** (`B`)
+  and are excluded from accuracy, so copying a known opening can never be
+  scored as a mistake.
+- **Plain-language explanations**: under the board, every labelled move gets one
+  sentence, e.g. `Blunder — allows a forced mate in 2. Better was Qb6.` or
+  `Inaccuracy — gives up 0.9 pawns. Better was Nf3.`
 
 ## Build and test
 
@@ -42,8 +51,9 @@ $env:JAVA_HOME="E:\AI\Android Studio\jbr"
 
 - APK: `app\build\outputs\apk\debug\app-debug.apk` (about 89 MB, because the
   Stockfish executable with its neural network is inside it).
-- Unit tests: 83 tests covering the rules engine, SAN parsing, PGN replay,
-  evaluation, search, UCI parsing/protocol and the review.
+- Unit tests: 102 tests covering the rules engine, SAN parsing, PGN replay,
+  evaluation, search, UCI parsing/protocol, the review, opening recognition and
+  the explanation wording.
 - Individual test class in Android Studio: right-click it and choose **Run**.
   In the terminal: `.\gradlew.bat :app:testDebugUnitTest --tests "com.example.chessx.chess.MoveGeneratorTest"`.
 
@@ -68,6 +78,9 @@ directory is executable.
 |---|---|
 | `app/src/main/java/com/example/chessx/chess/` | Pure Kotlin chess rules: `Position`, move generation, SAN, PGN replay. No Android imports, so it runs in plain JVM tests. |
 | `.../engine/AnalysisEngine.kt` | The interface the review uses, plus the shared mate-score conversion. |
+| `.../engine/OpeningBook.kt` | Recognises opening theory from the move list: longest book prefix and the deepest named line. Pure Kotlin, so it is unit-tested. |
+| `.../engine/OpeningBookStore.kt` | Loads and caches `assets/openings/openings.tsv` (Android side only). |
+| `.../engine/MoveExplanations.kt` | Turns a label into one beginner-friendly sentence ("Blunder — drops 5.2 pawns. Better was ..."). |
 | `.../engine/UciEngine.kt` | Speaks UCI to a child process: handshake, `position`, `go`, parsing `info`/`bestmove`, timeouts and clean shutdown. |
 | `.../engine/Stockfish.kt` | Finds the bundled binary and chooses the Stockfish review settings. |
 | `.../engine/Evaluator.kt` | The fallback engine's material + piece-square-table evaluation. |
@@ -77,8 +90,15 @@ directory is executable.
 | `.../ui/` | Compose screens: home/import, board, game screen, review widgets. |
 | `app/src/main/jniLibs/arm64-v8a/libstockfish.so` | Bundled Stockfish 19 executable (arm64, 16 KB-aligned). |
 | `app/src/main/assets/stockfish/` | Stockfish licence (GPLv3) and source information. |
+| `app/src/main/assets/openings/` | Opening book (`openings.tsv`), its CC0 licence and provenance. |
 
 ## How the review decides a label
+
+Opening recognition comes first: the played moves are matched against the
+bundled book, and every move up to the last known theory line is labelled
+**Book**. Those moves are not graded and do not affect accuracy, because they
+were not the player's own decision. The deepest matched line gives the name in
+the review card.
 
 1. **Stockfish 19** is started once per review. Each position is searched to
    depth 16, but never for more than one second. A whole game therefore takes a
@@ -119,6 +139,16 @@ not useful feedback. There is one exception: if the game was not lost and the
 move walks into forced mate, it is a **Blunder** even when the search picked it
 as its best move.
 
+## Opening data licence
+
+`app/src/main/assets/openings/openings.tsv` contains ECO codes, opening names
+and their main lines from the **Lichess opening database**
+(<https://github.com/lichess-org/chess-openings>), which is released under
+**CC0 1.0 Universal** (public domain dedication). The file was only repackaged:
+five tab-separated files merged into one, move numbers removed. `COPYING.txt`
+and `SOURCE.txt` next to the data record the licence and the exact source. The
+matching code in `engine/OpeningBook.kt` is original ChessX code.
+
 ## Stockfish licence
 
 Stockfish is free software under the **GNU General Public License v3**. The full
@@ -149,5 +179,9 @@ the engine over UCI.
 - Pieces are Unicode glyphs, so their look depends on the device font.
 - The best-move arrow shows only the engine's first choice; there is no
   multi-move line or separate "show/hide hint" switch yet.
+- The opening book matches the played move order only: the same position reached
+  by a transposition is not recognised as theory. Book lines end where the
+  bundled data ends (typically move 8–15), so deeper theory is graded like any
+  other move.
 - The engine interface is generic: a future step can add a "Play vs engine"
   mode without changing the review UI.
