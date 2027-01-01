@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.chessx.billing.PlayBillingManager
 import com.example.chessx.ui.ChessXApp
 import com.example.chessx.ui.theme.ChessXTheme
 import kotlinx.coroutines.Dispatchers
@@ -27,14 +28,18 @@ class MainActivity : ComponentActivity() {
     /** Incremented for every new share so the UI reacts even if the text is the same. */
     private var incomingPgnId by mutableIntStateOf(0)
 
+    private lateinit var billingManager: PlayBillingManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        billingManager = PlayBillingManager(applicationContext).also { it.startConnection() }
         setContent {
             ChessXTheme {
                 ChessXApp(
                     incomingPgn = incomingPgn,
-                    incomingPgnId = incomingPgnId
+                    incomingPgnId = incomingPgnId,
+                    billingManager = billingManager
                 )
             }
         }
@@ -44,6 +49,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
+    }
+
+    override fun onDestroy() {
+        if (::billingManager.isInitialized) {
+            billingManager.destroy()
+        }
+        super.onDestroy()
     }
 
     /** Called when the app is already open and another app shares/opens a PGN. */

@@ -14,6 +14,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -22,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,36 +33,89 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.example.chessx.billing.PlayBillingManager
+import com.example.chessx.core.CoachId
+import com.example.chessx.core.Entitlements
+import com.example.chessx.core.PlanActivityKind
+import com.example.chessx.core.SubscriptionProvider
+import com.example.chessx.core.SubscriptionStatus
+import com.example.chessx.core.SubscriptionTier
+import com.example.chessx.core.TrainingPlanEngine
+import com.example.chessx.core.UserEntitlement
 import com.example.chessx.pgn.PgnParseResult
 import com.example.chessx.pgn.PgnParser
 import com.example.chessx.ui.theme.ChessXTheme
 
+private enum class ChessuxTab(val label: String, val glyph: String) {
+    REVIEW("Review", "♟"),
+    SPRINT("Sprint", "⚡"),
+    TRAIN("Train", "⚔"),
+    COACH("Coach", "✦"),
+    PRO("Pro", "♛")
+}
+
 /**
- * Root of the ChessX UI.
+ * Root of the Chessux Android UI.
  *
- * Shows the PGN import screen, and switches to the board screen once a game
- * has been loaded. [incomingPgn] is text shared from another app; [incomingPgnId]
- * changes on every new share so the text field is filled even for a repeated share.
+ * Hosts the 5-tab Chessux workspace (Review / PGN Import, Free Unlimited Puzzle Sprint,
+ * Training Arsenal Hub, Stockfish-Grounded AI Super Coach, and Google Play Pro Billing)
+ * and switches cleanly to [GameScreen] once a game is loaded or shared from another app.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChessXApp(
     incomingPgn: String,
     incomingPgnId: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    billingManager: PlayBillingManager? = null
 ) {
+    var activeTab by rememberSaveable { mutableStateOf(ChessuxTab.REVIEW) }
     var pgnText by rememberSaveable { mutableStateOf("") }
-    // The PGN currently open on the board screen, or null while importing.
-    // Saved so a rotation keeps the game open.
+    // The PGN currently open on the board screen, or null while on the main shell.
     var loadedPgn by rememberSaveable { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // When another app shares a PGN with ChessX, put it in the import text box.
+    // Unified Free/Pro entitlement (backed by Google Play Billing v7+ when attached)
+    var localPreview by rememberSaveable {
+        mutableStateOf(billingManager?.isEarlyAccessPreviewEnabled() ?: false)
+    }
+    val billingEntitlement by (billingManager?.entitlement?.collectAsState()
+        ?: remember { mutableStateOf(UserEntitlement.FREE) })
+    val billingStatus by (billingManager?.statusMessage?.collectAsState()
+        ?: remember { mutableStateOf<String?>(null) })
+
+    val effectiveEntitlement = if (billingManager != null) {
+        billingEntitlement
+    } else if (localPreview) {
+        UserEntitlement(
+            tier = SubscriptionTier.PRO,
+            status = SubscriptionStatus.ACTIVE,
+            provider = SubscriptionProvider.DEV_PREVIEW
+        )
+    } else {
+        UserEntitlement.FREE
+    }
+
+    var trainingPlan by remember {
+        mutableStateOf(
+            TrainingPlanEngine.compilePlan(
+                coachId = CoachId.SALADIN,
+                currentElo = 1200,
+                targetElo = 1500,
+                minutesPerDay = 15
+            )
+        )
+    }
+
+    // When another app shares a PGN with Chessux, put it in the import text box.
     LaunchedEffect(incomingPgnId) {
         if (incomingPgn.isNotBlank()) {
             pgnText = incomingPgn
             loadedPgn = null
+            activeTab = ChessuxTab.REVIEW
             errorMessage = null
         }
     }
@@ -69,45 +125,125 @@ fun ChessXApp(
             is PgnParseResult.Success -> {
                 errorMessage = null
                 loadedPgn = text
+                trainingPlan = TrainingPlanEngine.recordCompletion(trainingPlan, PlanActivityKind.GAME_REVIEW)
             }
             is PgnParseResult.Failure -> errorMessage = result.message
         }
     }
 
     val currentPgn = loadedPgn
-    if (currentPgn == null) {
-        HomeScreen(
-            pgnText = pgnText,
-            errorMessage = errorMessage,
-            onPgnTextChange = {
-                pgnText = it
-                if (errorMessage != null) errorMessage = null
-            },
-            onLoadClick = { openGame(pgnText) },
-            onClearClick = {
-                pgnText = ""
-                errorMessage = null
-            },
-            onSampleClick = {
-                pgnText = SAMPLE_PGN
-                openGame(SAMPLE_PGN)
-            },
-            onOpenGame = { text -> openGame(text) },
-            modifier = modifier
-        )
-    } else {
+    if (currentPgn != null) {
         GameScreen(
             pgn = currentPgn,
             onBack = { loadedPgn = null },
             modifier = modifier
         )
+        return
+    }
+
+    val proActive = Entitlements.isProActive(effectiveEntitlement)
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "CHESSUX",
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (proActive) {
+                            Text(
+                                text = "PRO",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                ChessuxTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        icon = { Text(tab.glyph) },
+                        label = { Text(tab.label) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        val contentModifier = Modifier.padding(innerPadding)
+        when (activeTab) {
+            ChessuxTab.REVIEW -> ReviewImportContent(
+                pgnText = pgnText,
+                errorMessage = errorMessage,
+                onPgnTextChange = {
+                    pgnText = it
+                    if (errorMessage != null) errorMessage = null
+                },
+                onLoadClick = { openGame(pgnText) },
+                onClearClick = {
+                    pgnText = ""
+                    errorMessage = null
+                },
+                onSampleClick = {
+                    pgnText = SAMPLE_PGN
+                    openGame(SAMPLE_PGN)
+                },
+                onOpenGame = { text -> openGame(text) },
+                onOpenSprint = { activeTab = ChessuxTab.SPRINT },
+                modifier = contentModifier
+            )
+
+            ChessuxTab.SPRINT -> PuzzleSprintScreen(
+                onSprintCompleted = {
+                    trainingPlan = TrainingPlanEngine.recordCompletion(
+                        trainingPlan,
+                        PlanActivityKind.PUZZLE_SPRINT
+                    )
+                },
+                modifier = contentModifier
+            )
+
+            ChessuxTab.TRAIN -> TrainingHubScreen(
+                entitlement = effectiveEntitlement,
+                plan = trainingPlan,
+                onUpdatePlan = { trainingPlan = it },
+                onOpenPro = { activeTab = ChessuxTab.PRO },
+                modifier = contentModifier
+            )
+
+            ChessuxTab.COACH -> AiCoachScreen(
+                entitlement = effectiveEntitlement,
+                modifier = contentModifier
+            )
+
+            ChessuxTab.PRO -> ProUpgradeScreen(
+                entitlement = effectiveEntitlement,
+                statusMessage = billingStatus,
+                earlyAccessEnabled = localPreview,
+                onSubscribeProduct = { activity, productId ->
+                    billingManager?.launchSubscription(activity, productId)
+                },
+                onRestorePurchases = { billingManager?.restorePurchases() },
+                onToggleEarlyAccess = { enabled ->
+                    localPreview = enabled
+                    billingManager?.setEarlyAccessPreview(enabled)
+                },
+                modifier = contentModifier
+            )
+        }
     }
 }
 
-/** The import screen: paste a PGN, load it, or open the sample game. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** The Review & PGN import home tab: Chess.com import, PGN paste, sample game, and Free Sprint jump. */
 @Composable
-private fun HomeScreen(
+private fun ReviewImportContent(
     pgnText: String,
     errorMessage: String?,
     onPgnTextChange: (String) -> Unit,
@@ -115,85 +251,106 @@ private fun HomeScreen(
     onClearClick: () -> Unit,
     onSampleClick: () -> Unit,
     onOpenGame: (String) -> Unit,
+    onOpenSprint: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = { TopAppBar(title = { Text("ChessX") }) }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Text(
-                text = "Paste a PGN game",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            OutlinedTextField(
-                value = pgnText,
-                onValueChange = onPgnTextChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 160.dp),
-                minLines = 7,
-                maxLines = 14,
-                placeholder = {
-                    Text("Example:\n[White \"Paul Morphy\"]\n[Black \"Duke Karl\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0")
-                },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        focusManager.clearFocus()
-                        onLoadClick()
-                    },
-                    enabled = pgnText.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Load PGN")
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        focusManager.clearFocus()
-                        onClearClick()
-                    },
-                    enabled = pgnText.isNotEmpty()
-                ) {
-                    Text("Clear")
-                }
-            }
-
-            TextButton(
-                onClick = {
-                    focusManager.clearFocus()
-                    onSampleClick()
-                }
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Try a sample game")
-            }
-
-            ChessComCard(onOpenGame = onOpenGame)
-
-            if (errorMessage != null) {
-                ErrorCard(message = errorMessage)
-            } else {
                 Text(
-                    text = "Tip: you can also share a PGN from another app " +
-                        "(or open a .pgn file) and it will appear above.",
+                    text = "Free Unlimited Puzzle Sprint",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Train 3-Min Blitz, 5-Min Classic, and Survival tactics offline anytime — plus local Stockfish 19 Game Review.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Button(
+                    onClick = onOpenSprint,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Launch Puzzle Sprint")
+                }
             }
+        }
+
+        ChessComCard(onOpenGame = onOpenGame)
+
+        Text(
+            text = "Paste a PGN game",
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        OutlinedTextField(
+            value = pgnText,
+            onValueChange = onPgnTextChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 140.dp),
+            minLines = 6,
+            maxLines = 12,
+            placeholder = {
+                Text("Example:\n[White \"Paul Morphy\"]\n[Black \"Duke Karl\"]\n\n1. e4 e5 2. Nf3 Nc6 1-0")
+            },
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    focusManager.clearFocus()
+                    onLoadClick()
+                },
+                enabled = pgnText.isNotBlank(),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Review PGN")
+            }
+
+            OutlinedButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    onClearClick()
+                },
+                enabled = pgnText.isNotEmpty()
+            ) {
+                Text("Clear")
+            }
+        }
+
+        TextButton(
+            onClick = {
+                focusManager.clearFocus()
+                onSampleClick()
+            }
+        ) {
+            Text("Try a sample game")
+        }
+
+        if (errorMessage != null) {
+            ErrorCard(message = errorMessage)
+        } else {
+            Text(
+                text = "Tip: share any PGN from Chess.com or open a .pgn file directly with Chessux.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
