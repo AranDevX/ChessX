@@ -12,6 +12,7 @@ build/
 local.properties
 
 # --- Build outputs --------------------------------------------------------
+app/src/main/assets/web/
 *.apk
 *.aab
 *.ap_

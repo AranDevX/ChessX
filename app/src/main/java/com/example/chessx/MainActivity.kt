@@ -12,10 +12,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.chessx.billing.PlayBillingManager
-import com.example.chessx.ui.ChessXApp
-import com.example.chessx.ui.theme.ChessXTheme
+import com.example.chessx.web.ChessuxWebViewScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,27 +25,44 @@ class MainActivity : ComponentActivity() {
     /** PGN text that arrived from another app (share sheet or "open with"). */
     private var incomingPgn by mutableStateOf("")
 
-    /** Incremented for every new share so the UI reacts even if the text is the same. */
+    /** Incremented for every new share so the WebView reacts even if the text is the same. */
     private var incomingPgnId by mutableIntStateOf(0)
+
+    /** Pending PGN buffered until the WebView JS bridge finishes cold boot. */
+    @Volatile
+    private var pendingPgnForBridge: String = ""
+
+    /** Dynamic canvas color synchronized with all 15 Chessux Studio Themes. */
+    private var systemBarBgHex by mutableStateOf("#0A0E17")
 
     private lateinit var billingManager: PlayBillingManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applySystemBarAppearance(isLight = false)
+
         billingManager = PlayBillingManager(applicationContext).also { it.startConnection() }
+
         setContent {
-            ChessXTheme {
-                ChessXApp(
-                    incomingPgn = incomingPgn,
-                    incomingPgnId = incomingPgnId,
-                    billingManager = billingManager
-                )
-            }
+            ChessuxWebViewScreen(
+                activity = this@MainActivity,
+                billingManager = billingManager,
+                incomingPgn = incomingPgn,
+                incomingPgnId = incomingPgnId,
+                systemBarBgHex = systemBarBgHex,
+                onSystemBarThemeChange = { isLight, bgHex ->
+                    systemBarBgHex = bgHex
+                    applySystemBarAppearance(isLight)
+                },
+                consumePendingPgn = {
+                    val value = pendingPgnForBridge
+                    pendingPgnForBridge = ""
+                    value
+                }
+            )
         }
 
-        // Only on a fresh launch. After a rotation the text field restores itself,
-        // so we must not overwrite whatever the user has typed.
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -65,13 +82,18 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    private fun applySystemBarAppearance(isLight: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = isLight
+        controller.isAppearanceLightNavigationBars = isLight
+    }
+
     /**
      * Reads PGN text or a .pgn file from an incoming intent.
      *
-     * The three cases we care about:
      *  - ACTION_SEND with EXTRA_TEXT  -> most apps share the PGN as plain text
      *  - ACTION_SEND with EXTRA_STREAM -> a .pgn file was shared
-     *  - ACTION_VIEW with a URI        -> the user tapped "Open with ChessX"
+     *  - ACTION_VIEW with a URI        -> the user tapped "Open with Chessux"
      */
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
@@ -118,8 +140,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Hands the PGN to the Compose UI. */
+    /** Hands the PGN to the live WebView bridge (and buffers it if still booting). */
     private fun showPgn(pgn: String) {
+        pendingPgnForBridge = pgn
         incomingPgn = pgn
         incomingPgnId += 1
     }
